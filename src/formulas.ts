@@ -9,7 +9,7 @@
  *
  * The definitions are Jx's own packaged formulas (`@jxsuite/formulas`: `formatDate`, `notEmpty`,
  * `orBlank`, `escapeHtml`), copied here because that package is copy-in by design: a project holds
- * the formulas it calls in its own `state`. They are written into **`project.json`'s `state`**, once
+ * the formulas it calls in its own `state`. They are written into **the project file's `state`**, once
  * each, and only the ones a document of the project calls ({@link formulasUsed}). The project is the
  * right home: the build evaluates the call, nothing is left that reads the formula, and Jx drops an
  * inherited project entry a page no longer reads, so the page still ships no JavaScript. The same
@@ -18,7 +18,7 @@
  * so a component calls them as a page does.
  */
 
-/** A named formula as `project.json`'s `state` holds it. */
+/** A named formula as the project file's `state` holds it. */
 export interface FormulaEntry {
   $description: string;
   parameters: readonly Record<string, unknown>[];
@@ -517,7 +517,7 @@ export function formulasUsed(texts: Iterable<string>): FormulaName[] {
   return NAMES.filter((name) => found.has(name));
 }
 
-/** The `state` of `project.json` for the documents of a project: an entry per formula they call, or `undefined` for none. */
+/** The `state` of the project file for the documents of a project: an entry per formula they call, or `undefined` for none. */
 export function formulaState(texts: Iterable<string>): Record<string, FormulaEntry> | undefined {
   const used = formulasUsed(texts);
   if (used.length === 0) return undefined;

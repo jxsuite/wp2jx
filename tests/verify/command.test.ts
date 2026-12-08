@@ -171,7 +171,7 @@ describe("main verify", () => {
     roots.push(dir);
     const none = io();
     expect(await main(["verify", "--out", dir, "--live", "https://site.test"], none.io)).toBe(3);
-    expect(none.err()).toContain("no project.json");
+    expect(none.err()).toContain("no project.jxn or project.json");
     writeFileSync(join(dir, "project.json"), JSON.stringify({ url: "https://site.test" }));
     const nodist = io();
     expect(await main(["verify", "--out", dir], nodist.io)).toBe(3);

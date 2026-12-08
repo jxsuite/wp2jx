@@ -20,12 +20,12 @@
  *      page prints in its body; the elements go
  *
  * (The project style's own order is kept: it is read the way the site builder emits it.) The class
- * rules then move into the elements, and what is left is written back into one `project.json` style
+ * rules then move into the elements, and what is left is written back into the project file's style
  * object by `OrderedStyle`, which keeps each declaration where it wins.
  *
  * What a style object cannot hold is said and left out, never shipped as a file:
  *
- * - `@font-face`: `project.json` cannot hold several (the array form fails `jx validate` and the site
+ * - `@font-face`: the project file cannot hold several (the array form fails `jx validate` and the site
  *   style builder drops it, Jx 5), an element's style can. The faces go on the root of the base layout,
  *   which every page has; a site with no base layout gets them on the root of every page and layout.
  * - `@import`: a link in `$head` (the font imports), as before.
@@ -39,6 +39,7 @@ import type { JxHeadEntry } from "@jxsuite/schema/types";
 import { cssRules, parseCwiclyCss, type PaletteColour } from "../cwicly/css.ts";
 import type { Breakpoint, JxStyle, Report } from "../types.ts";
 import { collectFontImports, escapeStyleTemplates } from "./design-system.ts";
+import { DEFAULT_FORMAT, projectFileName } from "./jxn.ts";
 import { inlineClasses, type ProjectRule } from "./inline-classes.ts";
 import {
   flattenProjectStyle,
@@ -73,6 +74,8 @@ export interface FoldInput {
   report: Report;
   /** How a JSON document is written (the project's `jsonText`). */
   serialize: (value: unknown) => string;
+  /** The project file this run writes (`project.jxn`, or `project.json`), which a message names. */
+  projectFile?: string | undefined;
 }
 
 const text = (content: string | Uint8Array): string =>
@@ -83,6 +86,7 @@ const hrefOf = (path: string): string => `/${path.replace(/^public\//, "")}`;
 /** Fold the stylesheets into the project style and the elements: see the module comment. Returns the new style. */
 export function foldStylesheets(input: FoldInput): JxStyle {
   const { files, head, report } = input;
+  const projectFile = input.projectFile ?? projectFileName(DEFAULT_FORMAT);
   const rules: ProjectRule[] = [];
   const extras: [string, unknown][] = [];
   const faces: JxStyle[] = [];
@@ -264,8 +268,8 @@ export function foldStylesheets(input: FoldInput): JxStyle {
     report.add({
       severity: "info",
       code: "css.font-faces",
-      message: `${faces.length} @font-face rule${faces.length === 1 ? "" : "s"} went on the root of ${targets.length === 1 ? targets[0]!.path : `${targets.length} pages and layouts`}: project.json's style cannot hold several.`,
-      where: "project.json",
+      message: `${faces.length} @font-face rule${faces.length === 1 ? "" : "s"} went on the root of ${targets.length === 1 ? targets[0]!.path : `${targets.length} pages and layouts`}: ${projectFile}'s style cannot hold several.`,
+      where: projectFile,
       data: { faces: faces.length, targets: targets.map((t) => t.path) },
     });
   }
@@ -289,8 +293,8 @@ export function foldStylesheets(input: FoldInput): JxStyle {
   report.add({
     severity: "info",
     code: "css.folded",
-    message: `No stylesheet file is shipped: ${folded.length === 0 ? "the project style" : folded.join(", ")} became style rules (${inlined.rules.length} rules stay in project.json's style${built.aliased > 0 ? `, ${built.aliased} declarations in an alias block to keep their order` : ""}).`,
-    where: "project.json",
+    message: `No stylesheet file is shipped: ${folded.length === 0 ? "the project style" : folded.join(", ")} became style rules (${inlined.rules.length} rules stay in ${projectFile}'s style${built.aliased > 0 ? `, ${built.aliased} declarations in an alias block to keep their order` : ""}).`,
+    where: projectFile,
     data: { sheets: folded, rules: inlined.rules.length, aliased: built.aliased },
   });
   const s = inlined.stats;
@@ -298,7 +302,7 @@ export function foldStylesheets(input: FoldInput): JxStyle {
     severity: "info",
     code: "css.classes-inlined",
     message: `${s.rulesMoved} class rules were written into the ${s.elements} elements that carry them, ${s.rulesDead} rules for classes nothing carries were dropped, and ${s.classesRemoved} class names were taken off elements (${s.classesGone} classes are gone from the site; ${s.aliased} declarations went into an alias block to keep the cascade).`,
-    where: "project.json",
+    where: projectFile,
     data: { ...s },
   });
   return style;

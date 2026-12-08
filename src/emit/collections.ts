@@ -1,7 +1,7 @@
 /**
  * Markdown content collections: every post and every custom post type becomes
  * `content/<collection>/<entry id>.md`, the entry's data as YAML frontmatter and its body as Jx
- * Markdown. {@link buildCollections} returns the files, the `content` section of `project.json`, what
+ * Markdown. {@link buildCollections} returns the files, the `content` section of the project file, what
  * the bodies use (components, classes, hoisted rules) and the report.
  *
  * ## What an entry is
@@ -2090,7 +2090,7 @@ export interface CollectionSchema {
   required: string[];
 }
 
-/** One value of project.json's `content` section. */
+/** One value of the project file's `content` section. */
 export interface CollectionDef {
   source: string;
   format: "Markdown";
@@ -2115,7 +2115,7 @@ export interface CollectionEntry {
 }
 
 export interface CollectionsOutput {
-  /** The `content` value of project.json, by collection name. */
+  /** The `content` value of the project file, by collection name. */
   collections: Record<string, CollectionDef>;
   /** The entries, as files to write. */
   files: { path: string; content: string }[];

@@ -373,7 +373,7 @@ const timeoutIssue = (what: string, run: JxRun): JxIssue[] =>
       ]
     : [];
 
-/** `jx schema`: writes `project.schema.json` and `document.schema.json` next to `project.json`. */
+/** `jx schema`: writes `project.schema.json` and `document.schema.json` next to the project file. */
 export async function generateSchema(dir: string, opts: JxOptions = {}): Promise<JxResult> {
   const run = await runJx(dir, ["schema"], opts);
   const issues: JxIssue[] = timeoutIssue("schema", run);
@@ -401,7 +401,7 @@ export interface ValidateOptions extends JxOptions {
 }
 
 /**
- * `jx validate` over the whole project (`project.json` and every file under `pages/`, `components/`
+ * `jx validate` over the whole project (the project file and every file under `pages/`, `components/`
  * and `layouts/`, and the collections). `validate` needs the project's schema, which `jx schema`
  * writes; when the project has none it is generated first and, unless `keepSchema`, removed again, so
  * validating leaves the project exactly as it was.

@@ -4,7 +4,7 @@
  * Cwicly names its palette `--cc-color-<n>` (a colour), `--cc-color-<n>-<step>` (a shade),
  * `--cc-color-<n>-lt-10` (a dynamic variant), `--cc-color-<n>-hsl` (the design system's HSL twin) and
  * `--cc-color-background`. The `cc-` is the plugin's namespace, which means nothing in a Jx project,
- * so every one of them is written as `--color-<rest>`: the declarations in `project.json`'s `style`,
+ * so every one of them is written as `--color-<rest>`: the declarations in the project file's `style`,
  * every `var()` that reads one and the stylesheets copied into `public/css` alike. The migration report
  * keeps Cwicly's names, because it describes the source site.
  *

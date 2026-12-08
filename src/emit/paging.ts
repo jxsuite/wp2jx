@@ -127,7 +127,8 @@ export function pagedPage(
     severity: "info",
     code: "paging.paged",
     message: `The page is built in pages of ${claim.pageSize} entries of its list ${claim.key}, the first at its own address and the next ones numbered after it (${paged}); WordPress's /page/N/ addresses are redirected there.`,
-    where: `file:${file}`,
+    // The page is written at its paged file: the source name is not a file the run writes.
+    where: `file:${paged}`,
     data: { file: paged, key: claim.key, pageSize: claim.pageSize },
   });
   return { file: paged, doc: out };

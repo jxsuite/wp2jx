@@ -11,7 +11,7 @@
  * 2. **The design system** (`emit/design-system.ts`) over the site's global CSS, **the compatibility
  *    stylesheet** (the plugin's own CSS and the theme's `style.css`, linked first in `$head`), and the
  *    **core block CSS** of exactly the WordPress classes the converted markup carries.
- * 3. **`project.json`**: `name`, `url`, `defaults {layout, lang}`, `$media`, `state` (the named formulas
+ * 3. **The project file**: `name`, `url`, `defaults {layout, lang}`, `$media`, `state` (the named formulas
  *    the documents call, `src/formulas.ts`), `style`, `$head`, `content`,
  *    `redirects`, `extensions`, `images` (only for a site with more than {@link HEAVY_IMAGE_COUNT}
  *    images, or when the caller gives one) and `build`.
@@ -19,7 +19,7 @@
  * 5. **The report**: every module's findings merged in a stable order, with the migration's own, as
  *    `migration-report.md` (a section of decisions for the site owner on top) and `migration-report.json`.
  *
- * ## The order of `project.json`'s `style`
+ * ## The order of the project file's `style`
  *
  * Jx writes the project `style` as one `<style>` AFTER the `$head` links and BEFORE every element's own
  * rules, so the order a page ends up with is: the compatibility sheet, the global rules (`ds.style`),
@@ -61,7 +61,7 @@
  * - **`.gitignore`** (`dist/`, `node_modules/` and the image cache `.cache/`) is a seed too: nothing in
  *   it comes from the site, and what a person adds to it (`.env`) must outlive a re-run.
  * - **The public address** is `siteUrl` (the live address), else the `home` option: the `url` of
- *   `project.json` and the base of every canonical. The `siteurl` option, where WordPress itself lives,
+ *   the project file and the base of every canonical. The `siteurl` option, where WordPress itself lives,
  *   only says where to fetch files from.
  * - **The site icon** (`site_icon`, an attachment) is `icon` and `apple-touch-icon` links in `$head`.
  * - **Sources nobody named are the live site's.** `cssFrom`, `pluginFrom` and (through it) `wpFrom`
@@ -155,6 +155,19 @@ import {
   isColorVariableText,
   renameColorVariables,
 } from "./color-vars.ts";
+import {
+  type DocumentFormat,
+  isDocumentPath,
+  kindOf,
+  type JsonDoc,
+  normalise,
+  planDocuments,
+  type PlanInput,
+  type PlannedDocument,
+  DEFAULT_FORMAT,
+  projectFileName,
+  twinOf,
+} from "./jxn.ts";
 import { buildCollections, type CollectionsOutput } from "./collections.ts";
 import { CURRENT_PAGE_SCRIPT, menuResolvers, newUsed as newMenusUsed } from "./menus.ts";
 import { buildPages, type PagesOutput } from "./pages.ts";
@@ -176,7 +189,7 @@ import {
 // ── Contract ─────────────────────────────────────────────────────────────────────────────────────
 
 /**
- * How many raster images a site's content may use before its `project.json` asks Jx for WebP alone.
+ * How many raster images a site's content may use before the project file asks Jx for WebP alone.
  *
  * Jx encodes every image it ships in WebP and in AVIF, at up to five widths, one image after the
  * other. Measured on the pilot (finelinepainting: 749 raster images, 421 MB, 3,427 variants of each
@@ -189,7 +202,7 @@ import {
 export const HEAVY_IMAGE_COUNT = 100;
 
 /**
- * The `images` of `project.json` for a site whose content uses `rasterImages` images: what the caller
+ * The `images` of the project file for a site whose content uses `rasterImages` images: what the caller
  * gave (`{}` meaning none), else WebP alone above {@link HEAVY_IMAGE_COUNT}, else nothing (Jx's own).
  */
 export function imageSettings(
@@ -280,6 +293,12 @@ export interface MigrateOptions {
   out?: string;
   /** Any other sink. With neither, nothing is written (a dry run with a report). */
   sink?: ProjectSink;
+  /**
+   * The format the documents (pages, layouts, components) and the project file are written in: Jx
+   * Notation (`.jxn`) by default, or JSON. A document Jx Notation cannot hold exactly stays JSON, and
+   * the report says so (`jxn.kept-json`). See `jxn.ts`.
+   */
+  format?: DocumentFormat;
 
   /**
    * Write into an output directory that holds the project of another site (its manifest names a
@@ -292,7 +311,7 @@ export interface MigrateOptions {
   /** `false` leaves media out entirely. Default true. */
   media?: boolean;
   /**
-   * The `images` of `project.json` (Jx's `ImageConfig`: `formats`, `widths`, `quality`, `optimize`…),
+   * The `images` of the project file (Jx's `ImageConfig`: `formats`, `widths`, `quality`, `optimize`…),
    * written as given; `{}` writes none, so Jx's own settings apply. Default: Jx's own settings for a
    * site whose content uses up to {@link HEAVY_IMAGE_COUNT} raster images, and WebP only above that
    * (`{"formats": ["webp"]}`, reported as `project.images-formats`), because AVIF is what makes a
@@ -315,7 +334,7 @@ export interface MigrateOptions {
   /**
    * Write a value that is read from a path and formatted as a call of a named formula
    * (`${state.formatDate(state.entry.data.date, {…})}`, `src/formulas.ts`), which Jx Studio opens as a
-   * field with a format, and put the formulas in `project.json`'s `state`. `false` writes every one as
+   * field with a format, and put the formulas in the project file's `state`. `false` writes every one as
    * the JavaScript it stands for; `true` writes every one in a page or a layout as a call, whatever Jx
    * is installed (a call the build cannot evaluate still renders in the browser). Default: the
    * formulas the Jx this tool runs with evaluates at build while the page stays free of JavaScript
@@ -361,7 +380,7 @@ export interface Decision {
 }
 
 export interface MigrationResult {
-  /** The `project.json` object. */
+  /** The project file's configuration. */
   project: Record<string, unknown>;
   /** Project-relative paths, by what happened to them in this run. */
   files: {
@@ -732,7 +751,8 @@ export function mergeReports(
 interface DecisionSpec {
   id: string;
   title: string;
-  question: string;
+  /** What the owner is asked; a function where the text names the project file, which its format decides. */
+  question: string | ((projectFile: string) => string);
   codes: readonly string[];
   /** What one entry is an example of; default its location. Several keys when one entry names several things. */
   keys?: (entry: ReportEntry) => string[] | string | undefined;
@@ -925,10 +945,10 @@ const DECISIONS: readonly DecisionSpec[] = [
   {
     id: "images",
     title: "Image formats of the build",
-    question:
-      "The project asks Jx for WebP only, because AVIF takes most of an hour to encode for this many images. Convert again with --image-formats webp,avif for the smaller files, if that wait is acceptable (project.json is regenerated by every run, so an edit to it does not last).",
+    question: (file) =>
+      `The project asks Jx for WebP only, because AVIF takes most of an hour to encode for this many images. Convert again with --image-formats webp,avif for the smaller files, if that wait is acceptable (${file} is regenerated by every run, so an edit to it does not last).`,
     codes: ["project.images-formats"],
-    keys: () => "project.json",
+    keys: (e) => e.where ?? "the project file",
     weight: (e) => dataNumber(e, "images"),
     combine: "max",
     label: (key, f) => `${key}: ${f.weight} images, WebP only`,
@@ -962,7 +982,10 @@ const DECISIONS: readonly DecisionSpec[] = [
 ];
 
 /** The report's entries drawn into the questions only a person can answer. A question nothing raised is left out. */
-export function ownerDecisions(entries: readonly ReportEntry[]): Decision[] {
+export function ownerDecisions(
+  entries: readonly ReportEntry[],
+  projectFile = projectFileName(DEFAULT_FORMAT),
+): Decision[] {
   const out: Decision[] = [];
   for (const spec of DECISIONS) {
     const mine = entries.filter((e) => spec.codes.includes(e.code));
@@ -994,7 +1017,7 @@ export function ownerDecisions(entries: readonly ReportEntry[]): Decision[] {
     out.push({
       id: spec.id,
       title: spec.title,
-      question: spec.question,
+      question: typeof spec.question === "string" ? spec.question : spec.question(projectFile),
       count: mine.length,
       examples: rows
         .slice(0, 10)
@@ -1469,16 +1492,35 @@ export function fontFile(
 
 // ── package.json ─────────────────────────────────────────────────────────────────────────────────
 
+/** The packages a project's package.json names with a version floor. */
+export interface JxFloors {
+  readonly "@jxsuite/compiler": string;
+  readonly "@jxsuite/parser": string;
+  readonly "@jxsuite/runtime": string;
+}
+
 /**
- * The first releases that hold what the emitted projects use: a list of several content types, a
+ * The first releases that hold what a project written as JSON uses: a list of several content types, a
  * filter on a dotted field and on a reference to the page, and paged routes (`$paths` `paginate`,
  * jxsuite/jx#535). A project written for less would build its lists wrong.
  */
-export const JX_MINIMUM = {
+export const JX_MINIMUM_JSON: JxFloors = {
   "@jxsuite/compiler": "8.1.0",
   "@jxsuite/parser": "4.2.0",
   "@jxsuite/runtime": "6.0.2",
-} as const;
+};
+
+/**
+ * The same for a project written in Jx Notation. The compiler reads a `.jxn` document from 8.3.0
+ * (jxsuite/jx#554) and a `project.jxn` from 8.4.0 (jxsuite/jx#560), and a project that asks for less
+ * would not build. The parser and the runtime need nothing more: the compiler reads the `.jxn` files
+ * through the schema package, and a build never ships one to the browser.
+ */
+export const JX_MINIMUM: JxFloors = {
+  "@jxsuite/compiler": "8.4.0",
+  "@jxsuite/parser": "4.2.0",
+  "@jxsuite/runtime": "6.0.2",
+};
 
 /** `a` is an older version than `b` (`major.minor.patch`, a pre-release tag ignored). */
 const older = (a: string, b: string): boolean => {
@@ -1493,11 +1535,24 @@ const older = (a: string, b: string): boolean => {
  * whose collections hold entries back asks for them, because a Jx without `hold` reads no rule and
  * publishes every entry. The compiler that has it asks for runtime 6.1.
  */
-export const JX_HOLD_MINIMUM = {
+export const JX_HOLD_MINIMUM_JSON: JxFloors = {
   "@jxsuite/compiler": "8.2.0",
   "@jxsuite/parser": "4.3.0",
   "@jxsuite/runtime": "6.1.0",
-} as const;
+};
+
+/** {@link JX_HOLD_MINIMUM_JSON} for a project in Jx Notation: the compiler is the later of the two floors. */
+export const JX_HOLD_MINIMUM: JxFloors = {
+  "@jxsuite/compiler": "8.4.0",
+  "@jxsuite/parser": "4.3.0",
+  "@jxsuite/runtime": "6.1.0",
+};
+
+/** The floors a project asks for, in the format its documents are written in, and with `hold` when its collections hold entries back. */
+export function jxFloors(format: DocumentFormat, hold: boolean): JxFloors {
+  if (format === "jxn") return hold ? JX_HOLD_MINIMUM : JX_MINIMUM;
+  return hold ? JX_HOLD_MINIMUM_JSON : JX_MINIMUM_JSON;
+}
 
 /** The package.json of a package installed beside this tool, read from the nearest `node_modules`. */
 function installedFile(pkg: string, rel: string): string | undefined {
@@ -1540,7 +1595,7 @@ let formulasKnown: ReadonlySet<FormulaName> | undefined;
  * The formulas (`src/formulas.ts`) the Jx this tool runs with lets a static page call: two things
  * have to hold, and both are asked of the installed packages, not of a version number.
  *
- * 1. **The build drops a formula nothing reads any more.** A formula lives in `project.json`'s `state`,
+ * 1. **The build drops a formula nothing reads any more.** A formula lives in the project file's `state`,
  *    which every page inherits. A compiler that keeps it on a page whose calls it has all evaluated
  *    makes that page a client page (`app.js`, the runtime), and with it every page of the site,
  *    whether it calls a formula or not. The compiler that drops it says so in its site build
@@ -1597,7 +1652,7 @@ function installedText(pkg: string, rel: string): string {
 }
 
 /**
- * Whether the Jx this tool runs with lets a component call a formula of `project.json`'s `state`
+ * Whether the Jx this tool runs with lets a component call a formula of the project file's `state`
  * (jxsuite/jx#642, compiler 8.7.0 with runtime 7.0.0). Before it a component's scope was its own
  * `state` and nothing else, so a call in one found no formula and the element built empty. Two
  * packages have to know, and both are read, not their version numbers:
@@ -1640,14 +1695,14 @@ function componentCalls(name: FormulaName, doc: unknown, language: string | unde
 }
 
 /**
- * The documents of a project with their formulas settled, and the `state` `project.json` holds for
+ * The documents of a project with their formulas settled, and the `state` the project file holds for
  * them. A call of a formula in `supported` stays a call in a page and a layout, which inherit the
  * project's `state`, and in a component when `components` says the Jx gives a component the
  * project's formulas ({@link jxComponentFormulas}) and the call means the same there
  * ({@link componentCalls}). Every other call is written as the JavaScript it stands for
  * ({@link lowerFormulasIn}). `documents` maps a path to its JSON text; only the ones that changed
  * are returned. `language` is the project's `lang`, which a date written out in a component is
- * formatted in (a component's state has no page to ask). `project.json`'s `state` then holds every
+ * formatted in (a component's state has no page to ask). The project file's `state` then holds every
  * formula a page, a layout or a component still calls.
  */
 export function settleFormulas(
@@ -1714,8 +1769,8 @@ export function settleFormulas(
  * ({@link JX_MINIMUM}, and {@link JX_HOLD_MINIMUM} for a project that holds entries back): a checkout
  * built against an unreleased Jx asks for the release.
  */
-function installedRange(pkg: keyof typeof JX_MINIMUM, hold = false): string {
-  const minimum = hold ? JX_HOLD_MINIMUM[pkg] : JX_MINIMUM[pkg];
+function installedRange(pkg: keyof JxFloors, floors: JxFloors): string {
+  const minimum = floors[pkg];
   for (let dir = import.meta.dir, last = ""; dir !== last; last = dir, dir = dirname(dir)) {
     const file = join(dir, "node_modules", pkg, "package.json");
     if (!existsSync(file)) continue;
@@ -1747,9 +1802,11 @@ export function projectPackageJson(
   siteName: string,
   hasCollections: boolean,
   hold = false,
+  format: DocumentFormat = "jxn",
 ): string {
+  const floors = jxFloors(format, hold);
   const dependencies = hasCollections
-    ? { "@jxsuite/parser": installedRange("@jxsuite/parser", hold) }
+    ? { "@jxsuite/parser": installedRange("@jxsuite/parser", floors) }
     : undefined;
   return jsonText({
     name: packageName(siteName),
@@ -1759,8 +1816,8 @@ export function projectPackageJson(
     scripts: { build: "jx build", dev: "jx dev", validate: "jx validate" },
     ...(dependencies === undefined ? {} : { dependencies }),
     devDependencies: {
-      "@jxsuite/compiler": installedRange("@jxsuite/compiler", hold),
-      "@jxsuite/runtime": installedRange("@jxsuite/runtime", hold),
+      "@jxsuite/compiler": installedRange("@jxsuite/compiler", floors),
+      "@jxsuite/runtime": installedRange("@jxsuite/runtime", floors),
     },
   });
 }
@@ -1887,10 +1944,13 @@ export function settleUnresolved(
 export function checkReferences(
   files: ReadonlyMap<string, string | Uint8Array>,
   report: Report,
+  nameOf: (path: string) => string = (path) => path,
 ): void {
   const exists = (path: string): boolean => files.has(path);
   for (const [path, content] of [...files].sort((a, b) => cmp(a[0], b[0]))) {
     if (!path.endsWith(".json") || typeof content !== "string") continue;
+    // The file as the run writes it, which is what a message names.
+    const shown = nameOf(path);
     let doc: unknown;
     try {
       doc = JSON.parse(content);
@@ -1898,8 +1958,8 @@ export function checkReferences(
       report.add({
         severity: "error",
         code: "project.json-invalid",
-        message: `${path} is not valid JSON (${error instanceof Error ? error.message : String(error)}); jx cannot read it.`,
-        where: path,
+        message: `${shown} is not valid JSON (${error instanceof Error ? error.message : String(error)}); jx cannot read it.`,
+        where: shown,
       });
       continue;
     }
@@ -1926,8 +1986,8 @@ export function checkReferences(
       report.add({
         severity: "error",
         code: "project.ref-missing",
-        message: `${path} has ${what}, and the project has no such file; the build leaves the element empty or fails.`,
-        where: path,
+        message: `${shown} has ${what}, and the project has no such file; the build leaves the element empty or fails.`,
+        where: shown,
         data: { reference: what },
       });
     }
@@ -1941,6 +2001,232 @@ function pluginRootOf(origin: string | undefined): string | undefined {
   return match?.[1];
 }
 
+// ── The documents' spelling ──────────────────────────────────────────────────────────────────────
+
+const message = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
+
+/** What {@link spellDocuments} decided: each file the run writes, and the documents it does not write. */
+export interface SpelledDocuments {
+  /** Every file the run writes, under the name it is written at. */
+  outputs: Map<string, string | Uint8Array>;
+  /** The name each document is written at, by its pipeline name (`.json`, NFC-normalised). Blocked documents too. */
+  names: Map<string, string>;
+  /** The documents that are not written, because a file this tool did not write is in the way. */
+  blocked: Set<string>;
+  /**
+   * What a blocked document keeps on disk: its earlier output, as the previous manifest lists it, with the hash
+   * it had. The run carries these into its manifest, so the stale removal leaves them alone.
+   */
+  carried: Record<string, string>;
+}
+
+/**
+ * Spell the documents in the format asked for (`jxn.ts`), and name every file the run writes.
+ *
+ * A document is one file. The name it is written at, and the other spelling of that name (`X.jxn` for
+ * `X.json`, and back), must not hold a file this tool did not write: the previous manifest is what says so,
+ * and a file it does not list is someone else's. Such a document is not written, the error `jxn.twin-foreign`
+ * names both files, and what the manifest lists for it stays on disk. A document whose text is not JSON is
+ * written as it is, and an error says so.
+ *
+ * @param files The pipeline's files, each document as the `.json` text it is made as.
+ * @param opts.format The format the documents are written in.
+ * @param opts.sink Where the project goes: what is already there decides the twins.
+ * @param opts.listed What the previous run's manifest lists, by path, or undefined without one.
+ * @param opts.manifestUnreadable Whether the manifest is there and could not be read (so `listed` is undefined).
+ * @param opts.report Where the findings go.
+ */
+export async function spellDocuments(
+  files: ReadonlyMap<string, string | Uint8Array>,
+  opts: {
+    format: DocumentFormat;
+    sink: ProjectSink;
+    listed: Readonly<Record<string, string>> | undefined;
+    manifestUnreadable?: boolean;
+    report: Report;
+  },
+): Promise<SpelledDocuments> {
+  const { format, sink, listed, report } = opts;
+  // The documents are keyed by their NFC names: a name is written in NFC, and so is the reference to it
+  // (the values are normalised too), so a component whose file name is decomposed resolves.
+  const inputs = new Map<string, PlanInput>();
+  /** Documents whose text is not JSON: written as they are, under their own names. */
+  const unparsed = new Map<string, string>();
+  for (const [name, content] of files) {
+    if (typeof content !== "string" || !isDocumentPath(name)) continue;
+    const path = name.normalize("NFC");
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(content);
+    } catch (error) {
+      report.add({
+        severity: "error",
+        code: "project.json-invalid",
+        message: `${path} is not valid JSON (${message(error)}); jx cannot read it.`,
+        where: path,
+      });
+      unparsed.set(path, content);
+      continue;
+    }
+    const kind = kindOf(path);
+    try {
+      inputs.set(path, { kind, value: normalise(parsed) });
+    } catch (error) {
+      // Two keys that are one in NFC: the text is kept as the pipeline has it, which is JSON.
+      inputs.set(path, { kind, value: parsed as JsonDoc, pinned: message(error) });
+    }
+  }
+  const plan = planDocuments(inputs, format);
+  for (const { path, code, reason } of plan.kept) {
+    report.add(
+      code === "jxn.reference-unrenamed"
+        ? {
+            severity: "error",
+            code,
+            message: `${path} is written as JSON, not as Jx Notation, because a reference in it would not follow the rename (${reason}). Its references keep the names they have.`,
+            where: path,
+            data: { reason },
+          }
+        : {
+            severity: "warn",
+            code,
+            message: `${path} is written as JSON, not as Jx Notation, because Jx Notation would not read back as the same document (${reason}). Its references to Jx Notation documents name their .jxn files.`,
+            where: path,
+            data: { reason },
+          },
+    );
+  }
+  const documents: PlannedDocument[] = [
+    ...plan.documents,
+    ...[...unparsed].map(([path, text]) => ({
+      path,
+      output: path,
+      format: "json" as const,
+      text,
+    })),
+  ];
+
+  // The twins. The name a document is planned at, and the other spelling of it, must not hold a file that
+  // the previous manifest does not list. The sink is asked for what is there, and a listed file is this
+  // tool's own, which the write replaces (and removes the twin of), so only an unlisted one blocks.
+  const blocked = new Set<string>();
+  const carried: Record<string, string> = {};
+  const names = new Map<string, string>();
+  const exists = async (name: string): Promise<boolean> =>
+    sink.exists !== undefined ? sink.exists(name) : (await sink.read?.(name)) !== undefined;
+  for (const doc of documents) {
+    names.set(doc.path, doc.output);
+    const twin = twinOf(doc.output);
+    let foreign: string | undefined;
+    if (await exists(doc.output)) {
+      if (listed?.[doc.output] === undefined) foreign = doc.output;
+    }
+    if (foreign === undefined && twin !== undefined && (await exists(twin))) {
+      if (listed?.[twin] === undefined || sink.remove === undefined) foreign = twin;
+    }
+    if (foreign === undefined) continue;
+    blocked.add(doc.path);
+    // What the earlier run wrote for this document stays where it is, and the next manifest keeps it.
+    for (const name of [doc.output, twin]) {
+      if (name === undefined) continue;
+      const hash = listed?.[name];
+      if (hash !== undefined && (await exists(name))) carried[name] = hash;
+    }
+    report.add({
+      severity: "error",
+      code: "jxn.twin-foreign",
+      message: foreignMessage(doc.output, foreign, opts.manifestUnreadable === true),
+      where: doc.output,
+      data: { output: doc.output, other: foreign },
+    });
+  }
+
+  /** Each file the run writes, under the name it is written at. The pipeline's name of a document is `.json`. */
+  const outputs = new Map<string, string | Uint8Array>();
+  const claim = (output: string, data: string | Uint8Array, origin: string): void => {
+    if (outputs.has(output)) {
+      report.add({
+        severity: "error",
+        code: "project.file-collision",
+        message: `${output} was produced twice; the first is kept.`,
+        where: output,
+        data: { origin },
+      });
+      return;
+    }
+    outputs.set(output, data);
+  };
+  for (const doc of documents) {
+    if (blocked.has(doc.path)) continue;
+    claim(doc.output, doc.text, doc.path);
+  }
+  for (const [name, data] of files) {
+    // A document is written above, or is blocked; the other files are written as they are.
+    if (typeof data === "string" && isDocumentPath(name)) continue;
+    claim(name, data, name);
+  }
+  return { outputs, names, blocked, carried };
+}
+
+/**
+ * The message for a document whose planned name is blocked by a file this tool did not write. When the
+ * manifest could not be read, that is said: the file may be the tool's own from an earlier run, and the
+ * person needs to know that before deleting anything.
+ */
+function foreignMessage(output: string, foreign: string, manifestUnreadable: boolean): string {
+  if (manifestUnreadable) {
+    const why = `the manifest of the earlier run, which says which files this tool wrote, could not be read`;
+    const fix = `If ${foreign} came from an earlier conversion, delete it and convert again; otherwise move it out of the project.`;
+    return foreign === output
+      ? `${output} is in the project, and ${why}, so it was not overwritten. ${fix}`
+      : `${output} was not written, because ${foreign} is in the project, and ${why}. ${fix}`;
+  }
+  return foreign === output
+    ? `${output} is in the project and this tool did not write it, so it was not overwritten. Move it out of the project and convert again.`
+    : `${output} was not written, because ${foreign} is in the project and this tool did not write it, and one document is one file. Delete ${foreign} (or move it out of the project) and convert again.`;
+}
+
+/**
+ * The codes whose messages name a file that is on disk, not the document's name in the pipeline: the twin
+ * this run refuses or removes. Those keep their names, so the report says which file it is.
+ */
+const NAMES_FILES_ON_DISK: ReadonlySet<string> = new Set(["jxn.twin-foreign", "jxn.twin-removed"]);
+
+/**
+ * The report with each document's pipeline path (`pages/a.json`) replaced by the name it is written at
+ * (`pages/a.jxn`), in every message, location and data value, so the report names the files the run wrote.
+ * Only whole path tokens are replaced: `pages/a.json` inside `old-pages/a.json` is another path. The text is
+ * compared in NFC, as the paths are. See {@link NAMES_FILES_ON_DISK} for the entries left as they are.
+ */
+export function namedAsWritten(
+  entries: readonly ReportEntry[],
+  names: ReadonlyMap<string, string>,
+): ReportEntry[] {
+  const moved = [...names].filter(([from, to]) => from !== to).map(([from]) => from);
+  if (moved.length === 0) return [...entries];
+  const alternatives = moved
+    .sort((a, b) => b.length - a.length)
+    .map((path) => path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+    .join("|");
+  const token = new RegExp(`(?<![\\w./-])(?:${alternatives})(?![\\w/-]|\\.\\w)`, "g");
+  const rename = (text: string): string =>
+    text.normalize("NFC").replace(token, (path) => names.get(path) ?? path);
+  const inData = (value: unknown): unknown => {
+    if (typeof value === "string") return rename(value);
+    if (Array.isArray(value)) return value.map(inData);
+    if (value === null || typeof value !== "object") return value;
+    return Object.fromEntries(Object.entries(value).map(([key, inner]) => [key, inData(inner)]));
+  };
+  return entries.map((entry) => {
+    if (NAMES_FILES_ON_DISK.has(entry.code)) return entry;
+    const next: ReportEntry = { ...entry, message: rename(entry.message) };
+    if (entry.where !== undefined) next.where = rename(entry.where);
+    if (entry.data !== undefined) next.data = inData(entry.data) as Record<string, unknown>;
+    return next;
+  });
+}
+
 // ── The pipeline ─────────────────────────────────────────────────────────────────────────────────
 
 /**
@@ -1951,6 +2237,9 @@ function pluginRootOf(origin: string | undefined): string | undefined {
 export async function migrateSite(opts: MigrateOptions): Promise<MigrationResult> {
   const started = performance.now();
   const secrets = opts.db === undefined ? [] : dbSecrets(opts.db);
+  // The documents are written in this format (`jxn.ts`), and a message names the project file it writes.
+  const format: DocumentFormat = opts.format ?? "jxn";
+  const projectFile = projectFileName(format);
   const own = createReport();
   const timings: Record<string, number> = {};
   const say = (
@@ -2017,8 +2306,8 @@ export async function migrateSite(opts: MigrateOptions): Promise<MigrationResult
     own.add({
       severity: "warn",
       code: "project.hold-unsupported",
-      message: `Unpublished entries are written to be held back, and the Jx this tool runs with has no \`hold\`: a build with it would publish them. The project's package.json asks for @jxsuite/parser ${JX_HOLD_MINIMUM["@jxsuite/parser"]} and @jxsuite/compiler ${JX_HOLD_MINIMUM["@jxsuite/compiler"]} at least.`,
-      where: "project.json",
+      message: `Unpublished entries are written to be held back, and the Jx this tool runs with has no \`hold\`: a build with it would publish them. The project's package.json asks for @jxsuite/parser ${jxFloors(format, true)["@jxsuite/parser"]} and @jxsuite/compiler ${jxFloors(format, true)["@jxsuite/compiler"]} at least.`,
+      where: projectFile,
     });
   }
   let site: SiteContext;
@@ -2076,7 +2365,7 @@ export async function migrateSite(opts: MigrateOptions): Promise<MigrationResult
     own.add({
       severity: "warn",
       code: "project.manifest-unreadable",
-      message: `${MANIFEST_PATH} could not be read, so nothing an earlier run wrote is removed and every file is rewritten where it differs.`,
+      message: `${MANIFEST_PATH} could not be read, so nothing an earlier run wrote is removed, and no document is written over a file that is already in the project: each one that is there is named by a \`jxn.twin-foreign\` error, which says what to do. The other files are rewritten where they differ.`,
       where: MANIFEST_PATH,
     });
   }
@@ -2239,6 +2528,7 @@ export async function migrateSite(opts: MigrateOptions): Promise<MigrationResult
         {
           ...(compat === undefined ? {} : { compat }),
           rewriteUrl: (url) => tools.rewriteUrl(url),
+          projectFile,
         },
       );
     },
@@ -2406,7 +2696,7 @@ export async function migrateSite(opts: MigrateOptions): Promise<MigrationResult
   }
 
   // The formulas the documents call (`src/formulas.ts`): the ones the build can be trusted with stay
-  // calls and go into project.json's `state`, once each; the rest are written out as JavaScript.
+  // calls and go into the project file's `state`, once each; the rest are written out as JavaScript.
   // Asked for (`formulas: true`), a page's calls stay whatever Jx is installed: a Jx that cannot
   // build one into a static page still renders it in the browser. A component's stay only where the
   // Jx gives a component the project's formulas, because before that a call in one finds nothing,
@@ -2427,14 +2717,14 @@ export async function migrateSite(opts: MigrateOptions): Promise<MigrationResult
       own.add({
         severity: "info",
         code: "project.formulas-lowered",
-        message: `The bindings that format a value (${missing.map((n) => `state.${n}`).join(", ")}) are written as JavaScript expressions, not as calls of named formulas, because the Jx this tool runs with would not build them into static pages: it either keeps a formula of project.json's \`state\` on every page (which makes every page load the client runtime) or cannot evaluate the formula at build. The pages are the same; in Jx Studio these bindings open as custom expressions instead of fields with a format. Convert again with a newer Jx, or with --formulas to write the calls anyway.`,
-        where: "project.json",
+        message: `The bindings that format a value (${missing.map((n) => `state.${n}`).join(", ")}) are written as JavaScript expressions, not as calls of named formulas, because the Jx this tool runs with would not build them into static pages: it either keeps a formula of ${projectFile}'s \`state\` on every page (which makes every page load the client runtime) or cannot evaluate the formula at build. The pages are the same; in Jx Studio these bindings open as custom expressions instead of fields with a format. Convert again with a newer Jx, or with --formulas to write the calls anyway.`,
+        where: projectFile,
         data: { formulas: missing },
       });
     }
   }
 
-  // ── project.json ───────────────────────────────────────────────────────────────────────────────
+  // ── The project file ───────────────────────────────────────────────────────────────────────────────
   const head: JxHeadEntry[] = design === undefined ? [] : clone(design.head);
   // The `@import`s of the pages', templates' and components' own stylesheets (a block that picks a
   // Google font): a style object cannot hold one, so each is a link here, once.
@@ -2450,7 +2740,7 @@ export async function migrateSite(opts: MigrateOptions): Promise<MigrationResult
   if (core !== undefined && core.verbatim.trim() !== "") {
     add(
       CORE_CSS_PATH,
-      `/* WordPress block library rules project.json's style cannot carry */\n${core.verbatim.trim()}\n`,
+      `/* WordPress block library rules ${projectFile}'s style cannot carry */\n${core.verbatim.trim()}\n`,
       "core css",
     );
     const at = head.findLastIndex(
@@ -2576,7 +2866,7 @@ export async function migrateSite(opts: MigrateOptions): Promise<MigrationResult
       severity: "info",
       code: "project.style-merged",
       message: `${composed.merged.length} rule${composed.merged.length === 1 ? "" : "s"} of the core block CSS or the hoisted rules share a selector with an earlier entry of the project style and were merged into it (the later declarations win).`,
-      where: "project.json",
+      where: projectFile,
       data: { selectors: composed.merged.slice(0, 20) },
     });
   }
@@ -2590,6 +2880,7 @@ export async function migrateSite(opts: MigrateOptions): Promise<MigrationResult
     composed.style = foldStylesheets({
       files,
       head,
+      projectFile,
       style: composed.style,
       order: [
         ...sheet(role("compat"), "the plugin's base CSS"),
@@ -2630,8 +2921,8 @@ export async function migrateSite(opts: MigrateOptions): Promise<MigrationResult
     own.add({
       severity: "info",
       code: "project.images-formats",
-      message: `The pages use ${rasterImages} images. Jx encodes every image in WebP and in AVIF unless told otherwise, and AVIF takes about 25 times as long to encode as WebP: the first \`jx build\` of this many images takes most of an hour (the same images take about 2 minutes as WebP alone), so project.json asks for WebP only (\`images.formats\`). AVIF files are smaller: convert again with \`--image-formats webp,avif\` when the longer first build is worth it (the encoded images are kept for the builds after it). Do not edit \`images.formats\` in project.json: every run rewrites that file from the options.`,
-      where: "project.json",
+      message: `The pages use ${rasterImages} images. Jx encodes every image in WebP and in AVIF unless told otherwise, and AVIF takes about 25 times as long to encode as WebP: the first \`jx build\` of this many images takes most of an hour (the same images take about 2 minutes as WebP alone), so ${projectFile} asks for WebP only (\`images.formats\`). AVIF files are smaller: convert again with \`--image-formats webp,avif\` when the longer first build is worth it (the encoded images are kept for the builds after it). Do not edit \`images.formats\` in ${projectFile}: every run rewrites that file from the options.`,
+      where: projectFile,
       data: { images: rasterImages, threshold: HEAVY_IMAGE_COUNT, formats: images.formats },
     });
   }
@@ -2656,10 +2947,8 @@ export async function migrateSite(opts: MigrateOptions): Promise<MigrationResult
    */
   const seeds = new Map<string, string>([
     [".gitignore", GITIGNORE],
-    ["package.json", projectPackageJson(siteName, Object.keys(content).length > 0, hold)],
+    ["package.json", projectPackageJson(siteName, Object.keys(content).length > 0, hold, format)],
   ]);
-
-  checkReferences(files, own);
 
   // ── Media ──────────────────────────────────────────────────────────────────────────────────────
   const mediaTotals = { planned: 0, downloaded: 0, skipped: 0, failed: 0, bytes: 0 };
@@ -2848,7 +3137,7 @@ export async function migrateSite(opts: MigrateOptions): Promise<MigrationResult
       severity: "warn",
       code: "project.color-variable-collision",
       message: `The palette already has a colour named ${renamed}, and ${from} is renamed to it, so the two are one custom property in the project (the one declared later wins). Rename one of them in the site's palette and convert again.`,
-      where: "project.json",
+      where: projectFile,
       data: { renamed, from },
     });
   }
@@ -2895,11 +3184,40 @@ export async function migrateSite(opts: MigrateOptions): Promise<MigrationResult
       throw error;
     }
   };
+  const { outputs, names, carried } = await spellDocuments(files, {
+    format,
+    sink,
+    listed: old?.files,
+    manifestUnreadable: previous === "unreadable",
+    report: own,
+  });
+  checkReferences(files, own, (path) => names.get(path.normalize("NFC")) ?? path);
+  /**
+   * Removes the other spelling of a document that has just been written in this one. It is this
+   * tool's file (the planner refused the others), so it goes, with a warning when it was edited.
+   */
+  const removeTwin = async (output: string): Promise<void> => {
+    const twin = twinOf(output);
+    if (twin === undefined || old?.files[twin] === undefined || sink.remove === undefined) return;
+    const bytes = await sink.read?.(twin);
+    if (bytes === undefined) return;
+    if (sha256(bytes) !== old.files[twin]) {
+      own.add({
+        severity: "warn",
+        code: "jxn.twin-removed",
+        message: `${twin} was written by an earlier run and edited since, and the document is now written as ${output}, so ${twin} is removed and its edit is gone. Make the change in ${output} instead.`,
+        where: twin,
+        data: { output },
+      });
+    }
+    await sink.remove(twin);
+    removed.push(twin);
+  };
   await writing(() =>
-    phase("write", `writing ${files.size} files`, async () => {
+    phase("write", `writing ${outputs.size} files`, async () => {
       let done = 0;
-      for (const path of [...files.keys()].sort(cmp)) {
-        const data = files.get(path)!;
+      for (const path of [...outputs.keys()].sort(cmp)) {
+        const data = outputs.get(path)!;
         const before = await sink.read?.(path);
         if (before !== undefined && sameBytes(before, bytesOf(data))) unchanged.push(path);
         else {
@@ -2916,9 +3234,12 @@ export async function migrateSite(opts: MigrateOptions): Promise<MigrationResult
           written.push(path);
         }
         manifestFiles[path] = sha256(data);
+        // The file is in place before its other spelling goes, so a crash between the two leaves a
+        // document, and the next run removes the twin that is still listed.
+        await removeTwin(path);
         done++;
         if (done % 200 === 0)
-          say("write", `wrote ${done} of ${files.size} files`, { done, total: files.size });
+          say("write", `wrote ${done} of ${outputs.size} files`, { done, total: outputs.size });
       }
     }),
   );
@@ -2964,8 +3285,7 @@ export async function migrateSite(opts: MigrateOptions): Promise<MigrationResult
           own.add({
             severity: "warn",
             code: "project.package-missing-parser",
-            message:
-              "project.json names @jxsuite/parser (the site has Markdown collections) but package.json does not depend on it: the build warns `prototype-resolver: failed to resolve …` and ships every content page empty. Add it to the dependencies and install.",
+            message: `${projectFile} names @jxsuite/parser (the site has Markdown collections) but package.json does not depend on it: the build warns \`prototype-resolver: failed to resolve …\` and ships every content page empty. Add it to the dependencies and install.`,
             where: "package.json",
           });
         }
@@ -2990,7 +3310,7 @@ export async function migrateSite(opts: MigrateOptions): Promise<MigrationResult
     generator: "wp2jx",
     manifest: 1,
     site: siteUrl,
-    files: { ...manifestFiles, ...mediaHashes },
+    files: { ...manifestFiles, ...mediaHashes, ...carried },
   };
   if (old !== undefined && sink.remove !== undefined) {
     await writing(async () => {
@@ -3072,28 +3392,31 @@ export async function migrateSite(opts: MigrateOptions): Promise<MigrationResult
   // The entries are merged with nothing masked, and the decisions are drawn from them as they are:
   // they match on codes, types and kinds, which a database password that is a common word (`page`,
   // `post`) would otherwise rewrite. What a person reads is masked after.
-  const unmasked = mergeReports([
-    settleUnresolved(
-      mergeReports([
-        site.report,
-        designReport,
-        compatReport,
-        coreReport,
-        components.report,
-        templates.report,
-        pages.report,
-        menuReport,
-        collections.report,
-        redirectReport,
-        mediaReport,
-        own,
-        verifyReport,
-      ]),
-      live,
-      redirects.redirects,
-    ),
-  ]);
-  const decisions = ownerDecisions(unmasked).map((d) => ({
+  const unmasked = namedAsWritten(
+    mergeReports([
+      settleUnresolved(
+        mergeReports([
+          site.report,
+          designReport,
+          compatReport,
+          coreReport,
+          components.report,
+          templates.report,
+          pages.report,
+          menuReport,
+          collections.report,
+          redirectReport,
+          mediaReport,
+          own,
+          verifyReport,
+        ]),
+        live,
+        redirects.redirects,
+      ),
+    ]),
+    names,
+  );
+  const decisions = ownerDecisions(unmasked, projectFile).map((d) => ({
     ...d,
     examples: d.examples.map((example) => redactText(example, secrets)),
   }));

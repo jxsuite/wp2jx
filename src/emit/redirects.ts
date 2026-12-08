@@ -1,5 +1,5 @@
 /**
- * Redirects: the `project.json` `redirects` map of the migrated site. Two things feed it, and the
+ * Redirects: the project file's `redirects` map of the migrated site. Two things feed it, and the
  * first one wins where they disagree:
  *
  * 1. The Rank Math redirections of the source site. Rank Math answers them before WordPress looks
@@ -137,7 +137,7 @@ export interface RedirectBuild {
   supersedes: string[];
 }
 
-/** The statuses `project.json` accepts (RFC 9110 §15.4 without 300 and 304-306). */
+/** The statuses the project file accepts (RFC 9110 §15.4 without 300 and 304-306). */
 const JX_STATUSES: ReadonlySet<number> = new Set([301, 302, 303, 307, 308]);
 const PERMANENT = new Set([301, 308]);
 

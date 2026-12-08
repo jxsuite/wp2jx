@@ -504,18 +504,45 @@ describe("runVerify: tool errors", () => {
   };
 
   test("a folder that is not a project", async () => {
-    await fails(run(tmp("empty")), "no project.json");
+    await fails(run(tmp("empty")), "no project.jxn or project.json");
   });
 
   test("a project.json that is not JSON", async () => {
     const dir = tmp("bad");
     writeFileSync(join(dir, "project.json"), "{nope");
-    await fails(run(dir), "not valid JSON");
+    await fails(run(dir), "Failed to parse project config");
+  });
+
+  test("a project.jxn that does not read is reported by its path", async () => {
+    const dir = tmp("bad-jxn");
+    writeFileSync(join(dir, "project.jxn"), 'project "x"\nstyle {\n    color red red\n');
+    await fails(run(dir), "project.jxn");
+  });
+
+  test("a project file that is there and cannot be read is said to be unreadable, with the read error, not missing", async () => {
+    // A directory of the project file's name is there and cannot be read whoever runs the test.
+    const dir = tmp("unreadable-jxn");
+    mkdirSync(join(dir, "project.jxn"));
+    await fails(run(dir), `${join(dir, "project.jxn")} is unreadable: EISDIR`);
+    await fails(run(dir), "is unreadable");
+    const missing = await run(tmp("missing")).then(
+      () => "",
+      (e: unknown) => (e as Error).message,
+    );
+    expect(missing).not.toContain("unreadable");
   });
 
   test("no live address anywhere, or one that is not a URL", async () => {
     await fails(run(project(["/"], { url: null })), "no live address");
     await fails(run(project(["/"]), { live: "not a url" }), "is not a URL");
+  });
+
+  test("a project.jxn is read for its address, as a project.json is: without one the run says so, before it builds", async () => {
+    const dir = tmp("jxn-no-live");
+    writeFileSync(join(dir, "project.jxn"), 'project "x"\n');
+    await fails(run(dir), "no live address");
+    writeFileSync(join(dir, "project.jxn"), 'project "x"\nurl "https://example.org"\n');
+    await fails(run(dir, { live: "not a url" }), "is not a URL");
   });
 
   test("no dist: build first", async () => {

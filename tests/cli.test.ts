@@ -10,6 +10,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
@@ -28,6 +29,11 @@ import {
   type Inventory,
 } from "../src/cli.ts";
 import { MANIFEST_PATH } from "../src/emit/project.ts";
+import { parseProject } from "@jxsuite/schema/jxn";
+
+/** The configuration a run wrote, read from the `project.jxn` it wrote in the default format. */
+const projectOf = (dir: string): Record<string, any> =>
+  parseProject(readFileSync(join(dir, "project.jxn"), "utf8")) as Record<string, any>;
 import { fixtureCssDir } from "./helpers/fixture-css.ts";
 import { fixtureDb } from "./helpers/fixture-db.ts";
 import { TMP_ROOT } from "./helpers/jx-build.ts";
@@ -463,11 +469,11 @@ describe("the output directory", () => {
     expect(refused.code).toBe(2);
     expect(refused.err).toContain("not empty");
     expect(refused.err).toContain(MANIFEST_PATH);
-    expect(existsSync(join(dir, "project.json"))).toBe(false);
+    expect(existsSync(join(dir, "project.jxn"))).toBe(false);
     const forced = await run([...args, "--force"]);
     expect(forced.code).toBe(0);
     expect(readFileSync(join(dir, "precious.txt"), "utf8")).toBe("mine");
-    expect(existsSync(join(dir, "project.json"))).toBe(true);
+    expect(existsSync(join(dir, "project.jxn"))).toBe(true);
     // Now it has a manifest, so it is ours to update without --force.
     expect((await run(args)).code).toBe(0);
   });
@@ -568,7 +574,7 @@ describe("convert, end to end over the fineline fixture", () => {
     // Progress is not in the summary and the summary is not in the progress.
     expect(r.out).not.toContain("load:");
     expect(r.err).not.toContain("Migrated ");
-    expect(existsSync(join(dir, "project.json"))).toBe(true);
+    expect(existsSync(join(dir, "project.jxn"))).toBe(true);
     expect(existsSync(join(dir, "migration-report.json"))).toBe(true);
     // The one error is the rule added above; the fixture's own rules, among them a trailing-slash
     // only one, are no longer errors.
@@ -1068,7 +1074,7 @@ describe("--route-type: the rewrite rule of a plugin's post type", () => {
       "--allow-errors",
     ]);
     expect(r.code).toBe(0);
-    const project = JSON.parse(readFileSync(join(dir, "project.json"), "utf8")) as {
+    const project = projectOf(dir) as {
       content: Record<string, unknown>;
     };
     expect(Object.keys(project.content)).toContain("grw_feed");
@@ -1103,7 +1109,7 @@ describe("the output directory, again", () => {
     mkdirSync(join(onlyGit, ".git"));
     const ok = await run(await convertArgs(onlyGit));
     expect(ok.code).toBe(0);
-    expect(existsSync(join(onlyGit, "project.json"))).toBe(true);
+    expect(existsSync(join(onlyGit, "project.jxn"))).toBe(true);
     expect(existsSync(join(onlyGit, ".git"))).toBe(true);
 
     const more = tmp("gitplus");
@@ -1112,7 +1118,7 @@ describe("the output directory, again", () => {
     const refused = await run(await convertArgs(more));
     expect(refused.code).toBe(2);
     expect(refused.err).toContain("not empty");
-    expect(existsSync(join(more, "project.json"))).toBe(false);
+    expect(existsSync(join(more, "project.jxn"))).toBe(false);
   });
 
   test("a write that fails halfway exits 3 naming the file, leaves a manifest, and the directory is the tool's to finish", async () => {
@@ -1129,12 +1135,12 @@ describe("the output directory, again", () => {
     };
     expect(manifest.generator).toBe("wp2jx");
     expect(Object.keys(manifest.files).length).toBeGreaterThan(0);
-    expect(existsSync(join(dir, "project.json"))).toBe(false);
+    expect(existsSync(join(dir, "project.jxn"))).toBe(false);
     // Nothing is left that the next run would refuse: remove what was in the way and run again.
     rmSync(join(dir, "content"));
     const again = await run(args);
     expect(again.code).toBe(0);
-    expect(existsSync(join(dir, "project.json"))).toBe(true);
+    expect(existsSync(join(dir, "project.jxn"))).toBe(true);
   });
 
   test("the project of another site is refused (exit 3) and --force replaces it", async () => {
@@ -1160,16 +1166,14 @@ describe("the output directory, again", () => {
       "--quiet",
       "--allow-errors",
     ];
-    const before = readFileSync(join(dir, "project.json"), "utf8");
+    const before = readFileSync(join(dir, "project.jxn"), "utf8");
     const refused = await run(ap);
     expect(refused.code).toBe(3);
     expect(refused.err).toContain("holds the project of https://finelinepainting.pro");
-    expect(readFileSync(join(dir, "project.json"), "utf8")).toBe(before);
+    expect(readFileSync(join(dir, "project.jxn"), "utf8")).toBe(before);
     const forced = await run([...ap, "--force"]);
     expect(forced.code).toBe(0);
-    expect(JSON.parse(readFileSync(join(dir, "project.json"), "utf8")).url).toBe(
-      "https://anabaptistperspectives.org",
-    );
+    expect(projectOf(dir).url).toBe("https://anabaptistperspectives.org");
   });
 });
 
@@ -1214,5 +1218,53 @@ describe("a password that is an ordinary word, in what the command prints", () =
     expect(masked.postTypes.map((t) => t.type)).toEqual(inv.postTypes.map((t) => t.type));
     expect(masked.postTypes.some((t) => t.type === "post")).toBe(true);
     expect(redactInventory(inv, [])).toBe(inv);
+  });
+});
+
+describe("--format: the format of the documents and the project file", () => {
+  const args = async (dir: string, extra: string[] = []) => [
+    "convert",
+    "--db",
+    await FL(),
+    "--prefix",
+    (await fixtureDb("fineline")).prefix,
+    "--css-from",
+    FL_CSS,
+    "--no-plugin-css",
+    "--no-core-css",
+    "--out",
+    dir,
+    "--no-media",
+    "--post-types",
+    "post",
+    "--component-prefix",
+    "fp",
+    "--quiet",
+    "--allow-errors",
+    ...extra,
+  ];
+
+  test("the default writes Jx Notation, --format json writes JSON, and any other format is a usage error", async () => {
+    const jxn = tmp("format-jxn");
+    expect((await run(await args(jxn))).code).toBe(0);
+    expect(existsSync(join(jxn, "project.jxn"))).toBe(true);
+    expect(existsSync(join(jxn, "project.json"))).toBe(false);
+    expect(existsSync(join(jxn, "pages"))).toBe(true);
+    expect(readdirSync(join(jxn, "pages")).filter((f) => f.endsWith(".json"))).toEqual([]);
+
+    const json = tmp("format-json");
+    expect((await run(await args(json, ["--format", "json"]))).code).toBe(0);
+    expect(existsSync(join(json, "project.json"))).toBe(true);
+    expect(existsSync(join(json, "project.jxn"))).toBe(false);
+
+    const bad = await run(await args(tmp("format-bad"), ["--format", "yaml"]));
+    expect(bad.code).toBe(2);
+    expect(bad.err).toContain("--format");
+  });
+
+  test("the help says what each format writes", () => {
+    expect(HELP).toContain("--format <jxn|json>");
+    expect(HELP).toContain("--image-formats <list|jx>");
+    expect(HELP).not.toMatch(/images\.formats of project\.json/);
   });
 });

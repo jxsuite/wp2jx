@@ -1,7 +1,7 @@
 /**
  * `_redirects`, the way the Jx build writes it and the way a static host reads it.
  *
- * The build writes one line per `project.json` redirect: `<source> <destination> <status>`, a
+ * The build writes one line per the project file redirect: `<source> <destination> <status>`, a
  * wildcard source as `/docs/*` with `:splat` (or a bare `*`, which the build writes verbatim when
  * the author did) in the destination, and `:name` placeholders for one segment. A rule that is a
  * rewrite carries status 200. Matching ignores a trailing slash on either side, as Netlify does.
@@ -17,7 +17,7 @@ export interface RedirectRule {
   status: number;
   /** A `!` after the status: the rule wins over a file at the same path. */
   force: boolean;
-  /** The 1-based line of `_redirects` (0 for a rule built from `project.json`). */
+  /** The 1-based line of `_redirects` (0 for a rule built from the project file). */
   line: number;
 }
 
@@ -54,7 +54,7 @@ type ProjectRedirects = Record<
   string | { destination: string; status?: number; rewrite?: boolean }
 >;
 
-/** The rules of a `project.json` `redirects` object, for a build that left no `_redirects`. */
+/** The rules of the project file's `redirects` object, for a build that left no `_redirects`. */
 export function rulesFromProject(redirects: ProjectRedirects | undefined): RedirectRule[] {
   const out: RedirectRule[] = [];
   for (const [from, target] of Object.entries(redirects ?? {})) {

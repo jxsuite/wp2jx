@@ -78,7 +78,7 @@
  *   `.a{x z} .b{y}`, which puts `.a`'s late rule before `.b`'s and gives an element carrying both the
  *   wrong value; so does `.featured-columns{padding:2rem}` at 576px against
  *   `.columns-c3975bf{padding-top:0px}` (two real posts, at 576px). The index also keeps `rules`, one
- *   entry per rule in file order, and `projectStyles` lays them out as `project.json` `style`
+ *   entry per rule in file order, and `projectStyles` lays them out as the project file's `style`
  *   objects in Cwicly's own layout (base rules, then one block per breakpoint), starting a new object
  *   only where that layout would put a declaration ahead of one that overrides it. That is the
  *   cascade of the files, for every real file and page here; per-class trees are not, and are right
@@ -1986,7 +1986,7 @@ class Sheet {
 }
 
 /**
- * The index as `project.json` `style` objects, laid out the way Cwicly writes a stylesheet and the
+ * The index as the project file's `style` objects, laid out the way Cwicly writes a stylesheet and the
  * way Jx's site-style builder emits one: every base rule first, in the order of the selector's
  * first rule, then one top-level block per at-rule, `@--md` before `@--sm`, each holding the
  * selectors that have rules in it. Emit the objects in the order given.

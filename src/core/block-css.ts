@@ -3,7 +3,7 @@
  *
  * Converted core blocks keep their `wp-block-*`, `has-*` and `align*` classes, and the live sites
  * style them with WordPress's own stylesheets. This module turns those stylesheets into
- * `project.json` `style` entries for exactly the classes a converted site uses, so the migrated pages
+ * the project file's `style` entries for exactly the classes a converted site uses, so the migrated pages
  * look the way the live ones do without shipping the whole block library.
  *
  * What the live sites actually serve (read from the saved pages under `tests/fixtures/<site>/html`,
@@ -58,7 +58,7 @@
  *   specificity that it overlaps; otherwise it becomes an entry of its own under a key that selects
  *   the same elements (`a, a`), which is where it belongs in the file.
  * - Custom properties declared on `:root` are not emitted as rules: `custom` carries the ones the
- *   kept rules reference (transitively), ready for `project.json` `style`. They are one cascade in
+ *   kept rules reference (transitively), ready for the project file's `style`. They are one cascade in
  *   source order: a later declaration replaces an earlier one, an unconditional one ends every
  *   conditional one before it, and a conditional one that cannot be emitted after what it must follow
  *   goes to `verbatim`.
@@ -1578,10 +1578,10 @@ export interface CoreBlockStyle {
    * Project style entries, in cascade order: selector keys with their declarations and nested media
    * queries (`".wp-block-columns": { display: "flex", "@(min-width: 782px)": { … } }`), then the
    * `@keyframes` and `@font-face` the entries use, then conditional custom properties. Merge it into
-   * `project.json` `style` after any entry that must come first, in this order.
+   * the project file's `style` after any entry that must come first, in this order.
    */
   style: JxStyle;
-  /** The custom properties (`--wp--preset--font-size--normal`) the kept rules read, with their values. For `project.json` `style`. */
+  /** The custom properties (`--wp--preset--font-size--normal`) the kept rules read, with their values. For the project file's `style`. */
   custom: Record<string, string>;
   /** CSS text for what a style object cannot carry (reported as `corecss.verbatim`); empty when nothing needed it. */
   verbatim: string;

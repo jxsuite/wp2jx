@@ -31,6 +31,7 @@ import {
   type MigrateOptions,
   type MigrationResult,
 } from "./emit/project.ts";
+import type { DocumentFormat } from "./emit/jxn.ts";
 import { jxEmptyListsStatic, setNativeLists } from "./cwicly/blocks/empty-lists.ts";
 import { createReport } from "./report.ts";
 import { verifyCommand } from "./verify/command.ts";
@@ -91,7 +92,7 @@ convert options
   --hold, --no-hold          write (or leave out) drafts, posts pending review, scheduled, private and
                              password-protected entries, held back from the build by the content
                              types' hold rules (default: whether the installed Jx has hold)
-  --formulas, --no-formulas  write a formatted value as a call of a named formula of project.json's
+  --formulas, --no-formulas  write a formatted value as a call of a named formula of the project file's
                              state, which Jx Studio opens as a field with a format, or as the
                              JavaScript it stands for (default: per formula, whether the installed
                              Jx builds the call into a static page)
@@ -107,10 +108,15 @@ convert options
   --css-cache-absent-ttl <h> hours a remembered 404 for a stylesheet is believed (default 24; 0 asks
                              the site every time). Needs --css-cache. A stylesheet the site lacked
                              during an outage or a Cwicly regeneration stays missing until it expires
-  --image-formats <list|jx>  the image formats Jx encodes (images.formats of project.json), comma
+  --format <jxn|json>        the format of the pages, layouts, components and the project file. jxn
+                             (default) writes Jx Notation: .jxn files, shorter than JSON, that keep their
+                             comments and read to the same document. json writes .json files, as earlier
+                             versions did. A document Jx Notation cannot hold exactly stays .json, and the
+                             report names it
+  --image-formats <list|jx>  the image formats Jx encodes (images.formats of the project file), comma
                              separated: webp,avif. By default a site of more than 100 images asks for
                              webp alone (avif takes most of an hour); jx leaves Jx's own settings.
-                             Give it on every run: project.json is regenerated
+                             Give it on every run: the project file is regenerated
   --concurrency <n>          media downloads in flight (default 6)
   --jx <path>                the jx binary (default: this repository's)
   --quiet                    no progress
@@ -174,6 +180,7 @@ const CONVERT_FLAGS = {
   "css-cache": { type: "string" },
   "css-cache-absent-ttl": { type: "string" },
   "image-formats": { type: "string" },
+  format: { type: "string" },
   concurrency: { type: "string" },
   jx: { type: "string" },
   quiet: { type: "boolean" },
@@ -329,8 +336,15 @@ const localOrUrl = (value: string | undefined, flag: string, io: CliIo): string 
   return dir;
 };
 
+/** `--format`: the format the documents and the project file are written in (`jxn.ts`). */
+function formatOf(value: string | undefined): DocumentFormat | undefined {
+  if (value === undefined) return undefined;
+  if (value === "jxn" || value === "json") return value;
+  throw new UsageError(`--format ${JSON.stringify(value)}: jxn (Jx Notation) or json`);
+}
+
 /**
- * `--image-formats` value as the `images` of `project.json`: the formats in order, once each, or
+ * `--image-formats` value as the `images` of the project file: the formats in order, once each, or
  * `jx` (`{}`) for none, which leaves Jx's own settings in force.
  */
 function imagesOf(value: string | undefined): Record<string, unknown> | undefined {
@@ -415,6 +429,7 @@ export function parseConvertArgs(args: string[], io: CliIo): ConvertArgs | "help
   }
   const routeTypes = routeTypesOf(values["route-type"]);
   const images = imagesOf(values["image-formats"]);
+  const format = formatOf(values.format);
   const listed = list(values["post-types"]);
   // A type that was given its rewrite rule is one the person wants migrated.
   const postTypes =
@@ -468,6 +483,7 @@ export function parseConvertArgs(args: string[], io: CliIo): ConvertArgs | "help
     ...(values["prune-css"] === true ? { pruneCompat: true } : {}),
     ...(gaps === undefined ? {} : { inlineGaps: gaps }),
     ...(concurrency === undefined ? {} : { concurrency }),
+    ...(format === undefined ? {} : { format }),
     ...(images === undefined ? {} : { images }),
     ...(verify === undefined ? {} : { verify }),
   };

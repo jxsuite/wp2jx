@@ -290,7 +290,7 @@ export interface TemplatesOutput {
   /** One component per published reusable block. */
   reusables: { id: number; tag: string; file: string }[];
   /**
-   * The `content` collections of `project.json` this module needs beside the Markdown ones: one JSON
+   * The `content` collections of the project file this module needs beside the Markdown ones: one JSON
    * collection per taxonomy whose terms have pages.
    */
   collections: Record<string, TermCollectionDef>;
@@ -301,7 +301,7 @@ export interface TemplatesOutput {
   report: Report;
 }
 
-/** One value of `project.json`'s `content` section for the term data. */
+/** One value of the project file's `content` section for the term data. */
 export interface TermCollectionDef {
   source: string;
   format: "json";

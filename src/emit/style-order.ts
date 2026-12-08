@@ -7,7 +7,7 @@
  * - **An element's `style`** is walked depth first (`buildStyleRules` in `@jxsuite/runtime/css`):
  *   the block's own declarations, then each nested key in order, a selector key resolved against
  *   the element (`&`), an at-rule key wrapping what it holds.
- * - **`project.json`'s `style`** (`buildSiteStyleCSS` in `@jxsuite/site`): the top-level declarations
+ * - **the project file's `style`** (`buildSiteStyleCSS` in `@jxsuite/site`): the top-level declarations
  *   (custom properties on `:root`, the rest on `body`), then EVERY selector block in key order, and
  *   only then every at-rule block in key order. A selector rule written after an at-rule's rule in
  *   the source cannot follow it there unless it sits in an at-rule block itself, which is what
@@ -166,7 +166,7 @@ export interface Flattened {
 }
 
 /**
- * `project.json`'s `style` as the rules the site builder emits, in its order: the top-level
+ * The project file's `style` as the rules the site builder emits, in its order: the top-level
  * declarations, every selector block, then every at-rule block.
  */
 export function flattenProjectStyle(style: JxStyle): Flattened {

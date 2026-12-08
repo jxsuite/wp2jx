@@ -31,6 +31,8 @@ import {
 import { dirname, join, relative } from "node:path";
 import { createHash } from "node:crypto";
 import { Database } from "bun:sqlite";
+import { parseNativeDocument, parseProject } from "@jxsuite/schema/jxn";
+import { parseProjectSource } from "@jxsuite/schema/project-file";
 import {
   checkProjectPath,
   checkReferences,
@@ -73,6 +75,7 @@ import {
   type ProjectSink,
   JX_HOLD_MINIMUM,
   JX_MINIMUM,
+  JX_MINIMUM_JSON,
   jxComponentFormulas,
   jxFormulas,
   jxHolds,
@@ -1056,7 +1059,20 @@ function ensure(name: SiteName): Promise<Migrated> {
 
 const read = (name: SiteName, path: string): string =>
   readFileSync(join(full.get(name)!.dir, path), "utf8");
-const projectOf = (name: SiteName): Record<string, any> => JSON.parse(read(name, "project.json"));
+/** The configuration a full migration wrote, in whichever format its project file is in (Jx Notation by default). */
+const projectOf = (name: SiteName): Record<string, any> => {
+  const file = existsSync(join(full.get(name)!.dir, "project.jxn"))
+    ? "project.jxn"
+    : "project.json";
+  return parseProjectSource(read(name, file), file) as Record<string, any>;
+};
+
+/** A document a full migration wrote, as the Jx document it is, in whichever format it is in. */
+const docAt = (name: SiteName, path: string): unknown => {
+  const jxn = path.replace(/\.json$/, ".jxn");
+  const file = existsSync(join(full.get(name)!.dir, jxn)) ? jxn : path;
+  return parseNativeDocument(read(name, file), file);
+};
 
 describe.each(SITES)("%s: the project it writes", (name) => {
   test("`jx validate` and `jx build` pass on it, and the build has every page", async () => {
@@ -1091,7 +1107,7 @@ describe.each(SITES)("%s: the project it writes", (name) => {
     expect(bad).toEqual([]);
   });
 
-  test("project.json carries the site's name, address, language, breakpoints and layout", async () => {
+  test("the project file carries the site's name, address, language, breakpoints and layout", async () => {
     await ensure(name);
     const project = projectOf(name);
     const { result } = full.get(name)!;
@@ -1188,7 +1204,7 @@ describe.each(SITES)("%s: the project it writes", (name) => {
     const dir = full.get(name)!.dir;
     const documents = ["pages", "components", "layouts"].flatMap((folder) =>
       (readdirSync(join(dir, folder), { recursive: true }) as string[])
-        .filter((file) => file.endsWith(".json"))
+        .filter((file) => /\.jxn?$/.test(file))
         .map((file) => join(folder, file)),
     );
     expect(documents.length).toBeGreaterThan(0);
@@ -1354,7 +1370,7 @@ describe("fineline: what only that site shows", () => {
     expect(twin).toBeDefined();
     expect(hoisted[twin!]).toEqual({ padding: "1.25em 2.375em" });
     // `wp-site-blocks` styles nothing and was taken off; the embed class the core rules need stays.
-    const layout = readFileSync(join(full.get("fineline")!.dir, "layouts/base.json"), "utf8");
+    const layout = JSON.stringify(docAt("fineline", "layouts/base.json"), null, 2);
     expect(layout).toContain('"className": "wp-embed-responsive"');
   });
 
@@ -1392,7 +1408,7 @@ describe("the palette's names", () => {
       )
       .map(([, content]) => content as string);
     expect(text.filter((content) => content.includes("--cc-color-"))).toEqual([]);
-    const project = JSON.parse(sink.files.get("project.json") as string);
+    const project = parseProject(sink.files.get("project.jxn") as string) as Record<string, any>;
     expect(project.style["--color-1"]).toMatch(/^#/);
     expect(project.style["--cc-color-1"]).toBeUndefined();
     expect(text.some((content) => content.includes("var(--color-1)"))).toBe(true);
@@ -1410,9 +1426,12 @@ describe("named formulas", () => {
     state: Record<string, unknown> | undefined;
   }> => {
     const sink = memorySink();
+    // The calls are read from the JSON text the documents are written as; the Jx Notation output is
+    // checked against it in tests/jxn-output.test.ts.
     const result = await migrateSite({
       ...(await optionsFor("fineline", { postTypes: NARROW })),
       sink,
+      format: "json",
       ...(formulas === undefined ? {} : { formulas }),
     });
     const files = new Map(
@@ -1506,14 +1525,14 @@ describe("running again", () => {
     expect(first.files.written.length).toBeGreaterThan(50);
     expect(first.files.unchanged).toEqual([]);
     const marker = new Date("2020-01-01T00:00:00Z");
-    for (const path of ["project.json", "pages/index.json", MANIFEST_PATH, REPORT_MD_PATH]) {
+    for (const path of ["project.jxn", "pages/index.jxn", MANIFEST_PATH, REPORT_MD_PATH]) {
       utimesSync(join(dir, path), marker, marker);
     }
     const second = await migrateSite(opts);
     expect(second.files.written).toEqual([]);
     expect(second.files.removed).toEqual([]);
     expect(second.files.unchanged).toEqual(first.files.written);
-    for (const path of ["project.json", "pages/index.json", MANIFEST_PATH, REPORT_MD_PATH]) {
+    for (const path of ["project.jxn", "pages/index.jxn", MANIFEST_PATH, REPORT_MD_PATH]) {
       expect(statSync(join(dir, path)).mtime.getTime()).toBe(marker.getTime());
     }
   });
@@ -1522,7 +1541,7 @@ describe("running again", () => {
     const dir = tmp("again");
     const opts = await optionsFor("fineline", { postTypes: NARROW, out: dir });
     const first = await migrateSite(opts);
-    writeFileSync(join(dir, "pages/index.json"), "{}\n");
+    writeFileSync(join(dir, "pages/index.jxn"), "{}\n");
     const second = await migrateSite(opts);
     // The edit is overwritten and the report says so, which is why the report and the manifest that
     // vouches for it change with it; no other file of the project does.
@@ -1530,12 +1549,12 @@ describe("running again", () => {
       MANIFEST_PATH,
       REPORT_JSON_PATH,
       REPORT_MD_PATH,
-      "pages/index.json",
+      "pages/index.jxn",
     ]);
     expect(second.files.unchanged).toHaveLength(first.files.written.length - 4);
     expect(second.report.find((x) => x.code === "project.edited-overwritten")).toMatchObject({
       severity: "warn",
-      where: "pages/index.json",
+      where: "pages/index.jxn",
     });
   });
 
@@ -1567,7 +1586,7 @@ describe("running again", () => {
       services.filter((f) => f !== edited).sort(),
     );
     // The routes of the service entries went with them.
-    expect(gone).toContain("pages/service/[slug].json");
+    expect(gone).toContain("pages/service/[slug].jxn");
     expect(gone.some((f) => mine.has(f) || f === edited)).toBe(false);
     expect(second.files.kept).toEqual([edited]);
     expect(second.report.find((x) => x.code === "project.stale-kept")).toMatchObject({
@@ -1645,7 +1664,7 @@ describe("dry run, media and options", () => {
     const dir = tmp("dry");
     const opts = await optionsFor("fineline", { postTypes: NARROW, out: dir, media: true });
     const dry = await migrateSite({ ...opts, dryRun: true });
-    expect(existsSync(join(dir, "project.json"))).toBe(true);
+    expect(existsSync(join(dir, "project.jxn"))).toBe(true);
     expect(existsSync(join(dir, "public/media"))).toBe(false);
     expect(dry.media.downloaded).toBe(0);
   });
@@ -1674,6 +1693,7 @@ describe("dry run, media and options", () => {
       postTypes: NARROW,
       media: true,
       sink,
+      format: "json",
       fetch: fakeFetch(seen),
     });
     const first = await migrateSite(opts);
@@ -1721,6 +1741,8 @@ describe("dry run, media and options", () => {
       postTypes: NARROW,
       media: true,
       sink,
+      // The walk reads the JSON text of the pages; the Jx Notation spelling is checked in tests/jxn-output.test.ts.
+      format: "json",
       fetch: async (url: string) =>
         new Response(new URL(url).pathname.toLowerCase().endsWith(".jpg") ? heic : PNG),
     });
@@ -1972,7 +1994,7 @@ describe("what migrateSite refuses, and survives", () => {
     expect(failures.map((x) => x.data?.stage).sort()).toEqual(["design", "redirects"]);
     expect(failures.every((x) => x.severity === "error" && x.message.includes("boom"))).toBe(true);
     expect([...sink.files.keys()].some((p) => p.startsWith("pages/"))).toBe(true);
-    expect(sink.files.has("project.json")).toBe(true);
+    expect(sink.files.has("project.jxn")).toBe(true);
     // The breakpoints still come from the options, with no design system.
     expect(result.project.$media).toEqual(site.options.media);
     expect(result.project.redirects).toBeUndefined();
@@ -2050,7 +2072,7 @@ describe("what migrateSite refuses, and survives", () => {
       "redirects",
       "write",
     ]);
-    expect(sink.files.has("project.json")).toBe(true);
+    expect(sink.files.has("project.jxn")).toBe(true);
   });
 
   test("a core rule's @import is a link in the head, and no core stylesheet is written", async () => {
@@ -2214,7 +2236,10 @@ describe("local fonts, end to end", () => {
       "https://finelinepainting.pro/wp-content/uploads/cwicly/local-fonts/local-one/regular.woff",
     );
     expect(sink.files.has("public/css/cwicly-global.css")).toBe(false);
-    const layout = JSON.parse(sink.files.get("layouts/base.json") as string) as {
+    const layout = parseNativeDocument(
+      String(sink.files.get("layouts/base.jxn")),
+      "layouts/base.jxn",
+    ) as {
       style: Record<string, unknown>;
     };
     const faces = JSON.stringify(layout.style["@font-face"]);
@@ -2333,7 +2358,7 @@ describe("the forms a page draws", () => {
     expect(head.some((h) => h.attributes?.href?.endsWith(".css") === true)).toBe(false);
     expect(result.report.some((e) => e.code === "form.not-submittable")).toBe(true);
     // the quote page carries the form, the project lists the file it needs
-    expect(String(sink.files.get("pages/quote.json"))).toContain("fluentform_wrapper_3");
+    expect(String(sink.files.get("pages/quote.jxn"))).toContain("fluentform_wrapper_3");
   });
 
   test("a site with the bot check on gets Cloudflare's script in the head, once; one without it does not", async () => {
@@ -2454,7 +2479,7 @@ describe("the maps a page draws", () => {
       (h) => h.attributes?.href,
     );
     expect(hrefs).not.toContain("/css/geo-map.css");
-    expect(String(sink.files.get("pages/service_area/[slug].json"))).toContain("map_wrapper_3197");
+    expect(String(sink.files.get("pages/service_area/[slug].jxn"))).toContain("map_wrapper_3197");
     expect(result.report.some((e) => e.code === "map.not-interactive")).toBe(true);
     expect(result.report.some((e) => e.code === "map.css-missing")).toBe(false);
   });
@@ -2636,7 +2661,13 @@ describe("a menu inside a component", () => {
       },
     } as typeof site;
     const sink = memorySink();
-    const result = await migrateSite({ site: edited, sink, now: NOW, media: false });
+    const result = await migrateSite({
+      site: edited,
+      sink,
+      now: NOW,
+      media: false,
+      format: "json",
+    });
     const tag = [...site.components.values()].find((c) => c.postId === component.id)!.tagName;
     const file = sink.files.get(`components/${tag}.json`) as string;
     expect(file).toContain('"className": "cc-menu hor"');
@@ -2759,7 +2790,13 @@ describe("the project's package.json", () => {
   };
 
   test("the versions asked for are never below the first release with paged routes and the richer collections", () => {
+    // Jx Notation needs the compiler that reads project.jxn (8.4.0); a JSON project keeps the older floor.
     expect(JX_MINIMUM).toEqual({
+      "@jxsuite/compiler": "8.4.0",
+      "@jxsuite/parser": "4.2.0",
+      "@jxsuite/runtime": "6.0.2",
+    });
+    expect(JX_MINIMUM_JSON).toEqual({
       "@jxsuite/compiler": "8.1.0",
       "@jxsuite/parser": "4.2.0",
       "@jxsuite/runtime": "6.0.2",
@@ -2838,7 +2875,7 @@ describe("the install step", () => {
     const script = join(tmp("fakeinstall"), "install.js");
     writeFileSync(
       script,
-      'require("node:fs").writeFileSync("installed-here.txt", `${require("node:fs").existsSync("project.json")}`); console.error("error: no network"); process.exit(1);',
+      'require("node:fs").writeFileSync("installed-here.txt", `${require("node:fs").existsSync("project.jxn")}`); console.error("error: no network"); process.exit(1);',
     );
     const result = await migrateSite({
       ...(await optionsFor("fineline", { postTypes: ["post"], out: dir })),
@@ -3016,25 +3053,25 @@ describe("the image settings of project.json", () => {
     expect(result.project.images).toEqual({ formats: ["webp"] });
     const said = result.report.filter((e) => e.code === "project.images-formats");
     expect(said).toHaveLength(1);
-    expect(said[0]).toMatchObject({ severity: "info", where: "project.json" });
+    expect(said[0]).toMatchObject({ severity: "info", where: "project.jxn" });
     expect(said[0]!.data!.images as number).toBeGreaterThan(HEAVY_IMAGE_COUNT);
     expect(said[0]!.data).toMatchObject({ threshold: HEAVY_IMAGE_COUNT, formats: ["webp"] });
     expect(said[0]!.message).toContain("AVIF");
     expect(said[0]!.message).toContain("images.formats");
-    // The way to change it lasts across runs; an edit to the regenerated project.json does not.
+    // The way to change it lasts across runs; an edit to the regenerated project file does not.
     expect(said[0]!.message).toContain("--image-formats webp,avif");
     const decision = result.decisions.find((d) => d.id === "images")!;
     expect(decision.codes).toEqual(["project.images-formats"]);
     expect(decision.question).toContain("--image-formats webp,avif");
     expect(decision.examples).toEqual([
-      `project.json: ${said[0]!.data!.images as number} images, WebP only`,
+      `project.jxn: ${said[0]!.data!.images as number} images, WebP only`,
     ]);
     // It is in the report file the owner reads, with the decision on top.
     const sink = memorySink();
     await migrated({ sink });
     expect(String(sink.files.get(REPORT_MD_PATH))).toContain("Image formats of the build");
-    // And in `project.json`, before `build`.
-    const keys = Object.keys(JSON.parse(String(sink.files.get("project.json"))));
+    // And in the project file, before `build`.
+    const keys = Object.keys(parseProject(String(sink.files.get("project.jxn"))));
     expect(keys.indexOf("images")).toBeGreaterThan(-1);
     expect(keys.indexOf("images")).toBeLessThan(keys.indexOf("build"));
   });
@@ -3194,8 +3231,8 @@ describe("a write that fails halfway", () => {
     const base = memorySink();
     const opts = await optionsFor("fineline", { postTypes: NARROW });
     await expect(
-      migrateSite({ ...opts, sink: failingAt(base, "pages/index.json") }),
-    ).rejects.toThrow("could not write pages/index.json: ENOTDIR");
+      migrateSite({ ...opts, sink: failingAt(base, "pages/index.jxn") }),
+    ).rejects.toThrow("could not write pages/index.jxn: ENOTDIR");
     const manifest = JSON.parse(base.files.get(MANIFEST_PATH) as string) as {
       generator: string;
       files: Record<string, string>;
@@ -3203,13 +3240,13 @@ describe("a write that fails halfway", () => {
     expect(manifest.generator).toBe("wp2jx");
     const claimed = Object.keys(manifest.files);
     expect(claimed.length).toBeGreaterThan(5);
-    expect(claimed).not.toContain("pages/index.json");
-    expect(claimed).not.toContain("project.json");
+    expect(claimed).not.toContain("pages/index.jxn");
+    expect(claimed).not.toContain("project.jxn");
     for (const path of claimed) expect(manifest.files[path]).toBe(sha(base.files.get(path)!));
     const second = await migrateSite({ ...opts, sink: base });
-    expect(second.files.written).toContain("pages/index.json");
+    expect(second.files.written).toContain("pages/index.jxn");
     expect(second.files.unchanged.length).toBeGreaterThanOrEqual(claimed.length);
-    expect(base.files.has("project.json")).toBe(true);
+    expect(base.files.has("project.jxn")).toBe(true);
   });
 
   test("a failure while the reports are written leaves a manifest too", async () => {
@@ -3221,7 +3258,7 @@ describe("a write that fails halfway", () => {
     const manifest = JSON.parse(base.files.get(MANIFEST_PATH) as string) as {
       files: Record<string, string>;
     };
-    expect(Object.keys(manifest.files)).toContain("project.json");
+    expect(Object.keys(manifest.files)).toContain("project.jxn");
   });
 });
 
@@ -3270,7 +3307,7 @@ describe("the address of the migrated site", () => {
       .filter(([, c]) => (c as string).includes(host))
       .map(([p]) => p);
 
-  test("`siteUrl` is the public address of project.json and of every canonical, though the database says another", async () => {
+  test("`siteUrl` is the public address of the project file and of every canonical, though the database says another", async () => {
     const site = await siteOf("fineline", ["post"]);
     const staged = {
       ...site,
@@ -3293,7 +3330,7 @@ describe("the address of the migrated site", () => {
     });
     expect(result.project.url).toBe("https://finelinepainting.pro");
     expect(strangers(sink, "staging.example.com")).toEqual([]);
-    const about = sink.files.get("pages/about-us.json") as string;
+    const about = sink.files.get("pages/about-us.jxn") as string;
     expect(about).toContain("https://finelinepainting.pro/about-us/");
   });
 

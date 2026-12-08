@@ -8,6 +8,7 @@
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { projectFileNameIn, readProjectFile } from "@jxsuite/schema/project-file/node";
 import { PNG } from "pngjs";
 import {
   launchBrowser,
@@ -104,17 +105,37 @@ const JX_BIN = join(import.meta.dir, "../../node_modules/.bin/jx");
 
 export class VerifyError extends Error {}
 
+/**
+ * The project's configuration, from whichever project file the folder holds: `project.jxn` or
+ * `project.json`. The schema package reads both, and names the file in a message that says what is
+ * wrong with it.
+ */
 function readProject(out: string): {
   url?: string;
   redirects?: Parameters<typeof rulesFromProject>[0];
 } {
-  const file = join(out, "project.json");
-  if (!existsSync(file)) throw new VerifyError(`${out} is not a Jx project: no project.json`);
+  const read = readProjectFile(out);
+  if (read === null) throw new VerifyError(unreadableProjectMessage(out));
+  if ("error" in read) throw new VerifyError(read.error);
+  return read.config as { url?: string };
+}
+
+/**
+ * Why a folder yields no project. The schema reader answers null both when the folder holds no project file
+ * and when the file is there and cannot be read, so the two are told apart here: a file that is there is
+ * named with the error its read gave.
+ */
+function unreadableProjectMessage(out: string): string {
+  const name = projectFileNameIn(out);
+  if (name === null) return `${out} is not a Jx project: no project.jxn or project.json`;
+  if (name === "conflict") return `${out} holds both project.jxn and project.json`;
+  const path = join(out, name);
   try {
-    return JSON.parse(readFileSync(file, "utf8")) as { url?: string };
+    readFileSync(path, "utf8");
   } catch (error) {
-    throw new VerifyError(`${file} is not valid JSON: ${(error as Error).message}`);
+    return `${path} is unreadable: ${error instanceof Error ? error.message : String(error)}`;
   }
+  return `${path} could not be read as a project file`;
 }
 
 async function build(dir: string, jx: string, log: (m: string) => void): Promise<void> {

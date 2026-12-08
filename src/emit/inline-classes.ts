@@ -64,7 +64,7 @@ export interface InlineInput {
   scripts: string[];
   /** Classes always kept, wherever they are. */
   protect?: Iterable<string>;
-  /** `project.json`'s `$media`, to tell which breakpoint blocks hold within which. */
+  /** The project file's `$media`, to tell which breakpoint blocks hold within which. */
   media: Readonly<Record<string, string>>;
 }
 

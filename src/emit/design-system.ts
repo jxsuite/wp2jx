@@ -1,5 +1,5 @@
 /**
- * A Cwicly site's global look, as the pieces of a Jx project: `project.json`'s `$media`, `style` and
+ * A Cwicly site's global look, as the pieces of a Jx project: the project file's `$media`, `style` and
  * `$head`, plus the files that go under `public/`. The stylesheets among those files are an
  * intermediate: the assembler folds every one into style rules in this order (`emit/fold-css.ts`),
  * so the project ships none.
@@ -14,7 +14,7 @@
  *   the `cwicly_global_fonts` links, the custom-code snippets
  *
  * What a built Jx page loads: the project's `$head` entries (links, scripts) in order, and then ONE
- * `<style>` holding `project.json`'s `style` and, after it, the page's own. So the order survives
+ * `<style>` holding the project file's `style` and, after it, the page's own. So the order survives
  * except in one place, which this module therefore handles deliberately: the site owner's
  * stylesheet is a `<link>` in `$head`, and the global rules are in the `<style>` after it, where
  * the live site has them the other way round for the tag rules (global CSS, then the owner's CSS,
@@ -87,6 +87,7 @@ import selectorParser from "postcss-selector-parser";
 import type { DefaultTreeAdapterMap } from "parse5";
 import type { CwiclyOptionsFull } from "../cwicly/options.ts";
 import { resolvePaletteRefs } from "../cwicly/options.ts";
+import { DEFAULT_FORMAT, projectFileName } from "./jxn.ts";
 import {
   CSS_ARTIFACT,
   cssRules,
@@ -146,14 +147,16 @@ export interface DesignSystemOptions {
   rewriteUrl?: ((url: string) => string) | undefined;
   /** Put the CSS artifacts of the two indexes (`css.invalid-value`…) in the report. Default true; turn it off when the caller reports them. */
   reportArtifacts?: boolean | undefined;
+  /** The project file this run writes (`project.jxn`, or `project.json`), which the messages and the CSS banners name. */
+  projectFile?: string | undefined;
 }
 
 export interface DesignSystem {
-  /** `project.json` `$media`. */
+  /** The project file's `$media`. */
   media: Record<string, string>;
-  /** `project.json` `style`. */
+  /** The project file's `style`. */
   style: JxStyle;
-  /** `project.json` `$head`, in the order a page should carry it. */
+  /** The project file's `$head`, in the order a page should carry it. */
   head: JxHeadEntry[];
   /** Files to write, project-relative (`public/css/cwicly-global.css`…). */
   files: { path: string; content: string | Uint8Array }[];
@@ -1761,6 +1764,7 @@ export function buildDesignSystem(
 ): DesignSystem {
   const { options, report } = input;
   const rewrite = opts.rewriteUrl;
+  const projectFile = opts.projectFile ?? projectFileName(DEFAULT_FORMAT);
   const files: DesignSystem["files"] = [];
   const stylesheets: DesignSystem["stylesheets"] = [];
   const verbatim: DesignSystem["verbatim"] = [];
@@ -1863,7 +1867,7 @@ export function buildDesignSystem(
     report.add({
       severity: "info",
       code: "design.cascade-merged",
-      message: `the global rules need ${built.layoutObjects} stylesheets to keep the order of the files, and project.json holds one style object: they were merged in order, and a rule the merge would have written before one it must beat was written after it instead (design.cascade-reordered)`,
+      message: `the global rules need ${built.layoutObjects} stylesheets to keep the order of the files, and ${projectFile} holds one style object: they were merged in order, and a rule the merge would have written before one it must beat was written after it instead (design.cascade-reordered)`,
       where: "option:cwicly_global_css",
       data: { objects: built.layoutObjects },
     });
@@ -1946,8 +1950,7 @@ export function buildDesignSystem(
     rules.push(text);
     verbatim.push({ rule, reason });
   };
-  const FACE_REASON =
-    "project.json's style cannot hold several @font-face rules (the array form fails jx validate and the site style builder drops it), so every face is written to the verbatim stylesheet";
+  const FACE_REASON = `${projectFile}'s style cannot hold several @font-face rules (the array form fails jx validate and the site style builder drops it), so every face is written to the verbatim stylesheet`;
   for (const { key, style: body } of merged.atRules) {
     const name = atRuleName(key);
     if (name === "import" && Object.keys(body).length === 0) continue;
@@ -1959,7 +1962,7 @@ export function buildDesignSystem(
       addVerbatim(
         renderAtRule(key, body),
         key,
-        `${key} has no place in project.json's style, so it is written to the verbatim stylesheet`,
+        `${key} has no place in ${projectFile}'s style, so it is written to the verbatim stylesheet`,
       );
     }
   }
@@ -1970,7 +1973,7 @@ export function buildDesignSystem(
         addVerbatim(
           text,
           head,
-          `${head} has no key in project.json's style, so it is written to the verbatim stylesheet as the site wrote it`,
+          `${head} has no key in ${projectFile}'s style, so it is written to the verbatim stylesheet as the site wrote it`,
         );
       }
     }
@@ -2001,7 +2004,7 @@ export function buildDesignSystem(
     if (rules.length > 0) {
       const text = rules.join("\n\n");
       sections.push(
-        `${banner("Rules project.json's style cannot carry")}${rewrite === undefined ? text : rewriteCssUrls(text, rewrite)}`,
+        `${banner(`Rules ${projectFile}'s style cannot carry`)}${rewrite === undefined ? text : rewriteCssUrls(text, rewrite)}`,
       );
     }
     globalCss = `${sections.join("\n\n")}\n`;
